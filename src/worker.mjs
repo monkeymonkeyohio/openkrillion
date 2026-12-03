@@ -18,19 +18,46 @@ function headers(response, additional = {}) {
 function randomDemoPrompts() {
   return [...DEMO.prompts].sort(() => Math.random() - 0.5).slice(0, 7);
 }
-async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
-  if (!env.AI) return null;
-  try {
-    const res = await env.AI.run(MODEL, {
-      messages: [
-        { role: 'system', content: 'Return a JSON object: {"prompts":[{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|rare|krillion"}]}]}. Include exactly 7 varied prompts and 3 answers each (1 plankton, 1 rare, 1 krillion).' },
-        { role: 'user', content: `Generate 7 creative trivia prompts. Seed:${seedHint}` }
-      ],
-      response_format: { type: 'json_object' },
-      max_tokens: 1400,
-      temperature: 0.8
+async function runAI(env, messages, { max_tokens = 800, temperature = 0.8, jsonMode = false } = {}) {
+  if (env.AI) {
+    try {
+      const res = await env.AI.run(MODEL, {
+        messages,
+        max_tokens,
+        temperature,
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+      });
+      if (res?.response) return typeof res.response === 'string' ? res.response : JSON.stringify(res.response);
+    } catch (e) {
+      console.warn('Primary AI failed, switching to Groq backup:', e.message);
+    }
+  }
+  if (env.GROQ_API_KEY) {
+    const res = await fetch('https://groq.com', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'llama-3.1-8b-instant',
+        messages,
+        max_tokens,
+        temperature,
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+      })
     });
-    const raw = typeof res?.response === 'string' ? res.response : JSON.stringify(res?.response || {});
+    if (!res.ok) throw new Error(`Backup AI HTTP ${res.status}`);
+    const data = await res.json();
+    return data?.choices?.[0]?.message?.content || null;
+  }
+  return null;
+}
+async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
+  if (!env.AI && !env.GROQ_API_KEY) return null;
+  try {
+    const raw = await runAI(env, [
+      { role: 'system', content: 'Return a JSON object: {"prompts":[{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|rare|krillion"}]}]}. Include exactly 7 varied prompts and 3 answers each (1 plankton, 1 rare, 1 krillion).' },
+      { role: 'user', content: `Generate 7 creative trivia prompts. Seed:${seedHint}` }
+    ], { max_tokens: 1400, temperature: 0.8, jsonMode: true });
+    if (!raw) return null;
     const parsed = JSON.parse(raw);
     const rawPrompts = Array.isArray(parsed) ? parsed : parsed?.prompts;
     if (!Array.isArray(rawPrompts) || rawPrompts.length !== 7) throw new Error('Expected 7 prompts');
@@ -54,19 +81,15 @@ async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
   }
 }
 async function evaluateWithAI(env, promptText, userGuess) {
-  if (!env.AI || !userGuess || userGuess.length < 2) return null;
+  if ((!env.AI && !env.GROQ_API_KEY) || !userGuess || userGuess.length < 2) return null;
   const cacheKey = `${normalize(promptText)}|${normalize(userGuess)}`;
   if (missCache.has(cacheKey)) return null;
   try {
-    const res = await env.AI.run(MODEL, {
-      messages: [
-        { role: 'system', content: 'Trivia judge. If answer is factually valid for the prompt, reply ONLY one word for rarity: plankton, schooler, rare, deepcut, or krillion. If invalid/fake/nonsense, reply ONLY: miss.' },
-        { role: 'user', content: `Q: ${promptText}\nA: ${userGuess}` }
-      ],
-      max_tokens: 6,
-      temperature: 0.1
-    });
-    const tier = (res?.response || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+    const raw = await runAI(env, [
+      { role: 'system', content: 'Trivia judge. If answer is factually valid for the prompt, reply ONLY one word for rarity: plankton, schooler, rare, deepcut, or krillion. If invalid/fake/nonsense, reply ONLY: miss.' },
+      { role: 'user', content: `Q: ${promptText}\nA: ${userGuess}` }
+    ], { max_tokens: 6, temperature: 0.1 });
+    const tier = (raw || '').trim().toLowerCase().replace(/[^a-z]/g, '');
     if (['plankton', 'schooler', 'rare', 'deepcut', 'krillion'].includes(tier)) return tier;
     if (missCache.size > 2000) missCache.clear();
     missCache.add(cacheKey);

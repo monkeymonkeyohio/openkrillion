@@ -1,11 +1,24 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "openkrillion-dev",
+  "name": "openkrillion",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-10-17",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
-  "d1_databases": [{ "binding": "DB", "database_name": "openkrillion", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "openkrillion-assets" }],
-  "vars": { "SITE_URL": "http://localhost:3051", "REFERENCE_SYNC": "true", "LOCAL_DEVELOPMENT": "false" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "openkrillion",
+      "database_id": "10f57647-ebbe-4d87-b9da-34fda48f444c",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "SITE_URL": "https://workers.dev",
+    "REFERENCE_SYNC": "false",
+    "LOCAL_DEVELOPMENT": "false"
+  },
   "observability": { "enabled": true }
 }

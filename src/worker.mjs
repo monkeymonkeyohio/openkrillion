@@ -33,7 +33,7 @@ async function runAI(env, messages, { max_tokens = 800, temperature = 0.8, jsonM
     }
   }
   if (env.GROQ_API_KEY) {
-    const res = await fetch('https://groq.com', {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({

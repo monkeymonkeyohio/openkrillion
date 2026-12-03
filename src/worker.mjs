@@ -55,7 +55,7 @@ async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
   try {
     const raw = await runAI(env, [
       { role: 'system', content: 'Return a JSON object: {"prompts":[{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|rare|krillion"}]}]}. Include exactly 7 varied prompts and 3 answers each (1 plankton, 1 rare, 1 krillion).' },
-      { role: 'user', content: `Generate 7 creative trivia prompts. Seed:${seedHint}` }
+      { role: 'user', content: `Generate 7 creative trivia prompts that have multiple answers each. It must start with Name a. Seed:${seedHint}` }
     ], { max_tokens: 1400, temperature: 0.8, jsonMode: true });
     if (!raw) return null;
     const parsed = JSON.parse(raw);

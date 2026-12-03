@@ -23,16 +23,17 @@ async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
   try {
     const res = await env.AI.run(MODEL, {
       messages: [
-        { role: 'system', content: 'Output ONLY valid JSON array of 7 trivia objects: [{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|schooler|rare|deepcut|krillion"}]}]. Give 5 answers per prompt from obvious (plankton) to obscure (krillion). No markdown.' },
-        { role: 'user', content: `7 varied trivia categories. Seed:${seedHint}` }
+        { role: 'system', content: 'Return a JSON object: {"prompts":[{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|rare|krillion"}]}]}. Include exactly 7 varied prompts and 3 answers each (1 plankton, 1 rare, 1 krillion).' },
+        { role: 'user', content: `Generate 7 creative trivia prompts. Seed:${seedHint}` }
       ],
-      max_tokens: 1800,
-      temperature: 0.85
+      response_format: { type: 'json_object' },
+      max_tokens: 1400,
+      temperature: 0.8
     });
-    const match = (res?.response || '').match(/\[[\s\S]*\]/);
-    if (!match) return null;
-    const rawPrompts = JSON.parse(match[0]);
-    if (!Array.isArray(rawPrompts) || rawPrompts.length !== 7) return null;
+    const raw = typeof res?.response === 'string' ? res.response : JSON.stringify(res?.response || {});
+    const parsed = JSON.parse(raw);
+    const rawPrompts = Array.isArray(parsed) ? parsed : parsed?.prompts;
+    if (!Array.isArray(rawPrompts) || rawPrompts.length !== 7) throw new Error('Expected 7 prompts');
     const prompts = rawPrompts.map((p, i) => {
       if (typeof p?.text !== 'string' || !Array.isArray(p?.answers)) throw new Error('Bad AI prompt');
       const answers = p.answers.filter(a => typeof a?.answer === 'string' && TIERS[a?.tier]).map(a => ({

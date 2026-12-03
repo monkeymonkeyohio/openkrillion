@@ -26,7 +26,7 @@ async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
         { role: 'system', content: 'Output ONLY valid JSON array of 7 trivia objects: [{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|schooler|rare|deepcut|krillion"}]}]. Give 5 answers per prompt from obvious (plankton) to obscure (krillion). No markdown.' },
         { role: 'user', content: `7 varied trivia categories. Seed:${seedHint}` }
       ],
-      max_tokens: 750,
+      max_tokens: 1800,
       temperature: 0.85
     });
     const match = (res?.response || '').match(/\[[\s\S]*\]/);

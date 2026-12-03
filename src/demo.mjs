@@ -1,8 +1,8 @@
-// Independently assembled small seed bank. Live reference snapshots are fetched
+// Independently assembled seed bank. Live reference snapshots are fetched
 // into D1 at runtime, not distributed as part of the MIT code license.
 const a = (answer, tier, aliases = []) => ({ answer, tier, aliases });
 export const DEMO = {
-  dayNumber: 1, source: 'OpenKrillion sample bank',
+  dayNumber: 1, source: 'Krillion sample bank',
   prompts: [
     { id: 'p1', text: 'Name a way to prepare potatoes', answers: [a('Mashed potatoes', 'plankton', ['mashed', 'mash']), a('French fries', 'plankton', ['fries', 'chips']), a('Baked potato', 'schooler', ['baked']), a('Gnocchi', 'rare'), a('Aligot', 'deepcut'), a('Pommes soufflées', 'krillion', ['pommes souffle'])] },
     { id: 'p2', text: 'Name an animal whose name is exactly four letters long', answers: [a('Lion', 'plankton'), a('Bear', 'plankton'), a('Wolf', 'schooler'), a('Ibex', 'rare'), a('Tahr', 'deepcut'), a('Mara', 'krillion')] },
@@ -12,7 +12,7 @@ export const DEMO = {
     { id: 'p6', text: 'Name a country whose English name ends in the letter E', answers: [a('France', 'plankton'), a('Greece', 'plankton'), a('Chile', 'schooler'), a('Singapore', 'rare'), a('Belize', 'deepcut'), a('São Tomé and Príncipe', 'krillion', ['sao tome and principe'])] },
     { id: 'p7', text: 'Name a superhero team', answers: [a('Avengers', 'plankton', ['the avengers']), a('Justice League', 'schooler'), a('Teen Titans', 'rare'), a('Alpha Flight', 'deepcut'), a('Great Lakes Avengers', 'krillion')] },
   ],
-    [
+};
     { id: 'p22', text: 'Name a capital city in Europe', answers: [
       a('London', 'plankton'), a('Paris', 'plankton'), a('Rome', 'plankton'), a('Berlin', 'plankton'), a('Madrid', 'plankton'),
       a('Athens', 'schooler'), a('Dublin', 'schooler'), a('Amsterdam', 'schooler'),
@@ -59,7 +59,6 @@ export const DEMO = {
       a('Makalu', 'deepcut'), a('Annapurna', 'deepcut'), a('Cho Oyu', 'deepcut'),
       a('Nanga Parbat', 'krillion'), a('Manaslu', 'krillion'), a('Dhaulagiri', 'krillion'), a('Huascaran', 'krillion')
     ] },
-  ],  [
     { id: 'p29', text: 'Name a type of cheese', answers: [
       a('Cheddar', 'plankton'), a('Mozzarella', 'plankton'), a('American', 'plankton', ['american cheese']), a('Parmesan', 'plankton', ['parmigiano reggiano']),
       a('Swiss', 'schooler'), a('Brie', 'schooler'), a('Gouda', 'schooler'), a('Feta', 'schooler'), a('Provolone', 'schooler'),
@@ -110,8 +109,6 @@ export const DEMO = {
       a('Brazil nut', 'deepcut'), a('Pine nut', 'deepcut', ['pine nuts']), a('Chia seed', 'deepcut'), a('Flax seed', 'deepcut', ['flaxseed']),
       a('Kola nut', 'krillion'), a('Betel nut', 'krillion'), a('Pili nut', 'krillion'), a('Candlenut', 'krillion'), a('Tiger nut', 'krillion')
     ] },
-  ],
-  [
     { id: 'p36', text: 'Name a Nintendo video game franchise', answers: [
       a('Mario', 'plankton', ['super mario']), a('Pokemon', 'plankton', ['pokémon']), a('The Legend of Zelda', 'plankton', ['zelda']),
       a('Super Smash Bros', 'schooler', ['smash bros']), a('Mario Kart', 'schooler'), a('Animal Crossing', 'schooler'), a('Donkey Kong', 'schooler'),
@@ -161,8 +158,6 @@ export const DEMO = {
       a('King Crimson', 'deepcut'), a('Moody Blues', 'deepcut', ['the moody blues']), a('Silverchair', 'deepcut'),
       a('Porcupine Tree', 'tooclever'), a('Whitesnake', 'krillion'), a('Blue October', 'krillion'), a('Black Flag', 'krillion')
     ] },
-  ],
-  [
     { id: 'p43', text: 'Name a constellation', answers: [
       a('Orion', 'plankton'), a('Big Dipper', 'plankton', ['ursa major']), a('Little Dipper', 'plankton', ['ursa minor']),
       a('Leo', 'schooler'), a('Scorpius', 'schooler', ['scorpio']), a('Taurus', 'schooler'), a('Gemini', 'schooler'), a('Aries', 'schooler'),
@@ -212,5 +207,3 @@ export const DEMO = {
       a('Quadrangle', 'deepcut'), a('Tetragon', 'deepcut'),
       a('Cyclic quadrilateral', 'krillion'), a('Deltoid', 'krillion'), a('Lozenge', 'krillion')
     ] },
-  ],
-};

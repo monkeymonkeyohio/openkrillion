@@ -4,7 +4,9 @@ import { homePage, infoPage } from './html.mjs';
 import { DEMO } from './demo.mjs';
 import { TIERS, normalize, matchAnswer, etDate, resetAt, ROUND_MS, PREVIEW_MS } from '../public/rules.mjs';
 
+const MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const cache = new Map();
+const missCache = new Set();
 const json = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...extra } });
 const fail = (message, status = 400) => json({ error: message }, status);
 const playerId = request => request.headers.get('Cookie')?.match(/(?:^|;\s*)ok_player=([a-f0-9-]{36})/)?.[1];
@@ -12,6 +14,66 @@ function headers(response, additional = {}) {
   const h = new Headers(response.headers);
   for (const [k, v] of Object.entries({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'X-Frame-Options': 'SAMEORIGIN', ...additional })) h.set(k, v);
   return new Response(response.body, { status: response.status, headers: h });
+}
+function randomDemoPrompts() {
+  return [...DEMO.prompts].sort(() => Math.random() - 0.5).slice(0, 7);
+}
+async function generateAIPuzzle(env, key, dayNumber, sourceLabel, seedHint) {
+  if (!env.AI) return null;
+  try {
+    const res = await env.AI.run(MODEL, {
+      messages: [
+        { role: 'system', content: 'Output ONLY valid JSON array of 7 trivia objects: [{"text":"Name a...","answers":[{"answer":"...","tier":"plankton|schooler|rare|deepcut|krillion"}]}]. Give 5 answers per prompt from obvious (plankton) to obscure (krillion). No markdown.' },
+        { role: 'user', content: `7 varied trivia categories. Seed:${seedHint}` }
+      ],
+      max_tokens: 750,
+      temperature: 0.85
+    });
+    const match = (res?.response || '').match(/\[[\s\S]*\]/);
+    if (!match) return null;
+    const rawPrompts = JSON.parse(match[0]);
+    if (!Array.isArray(rawPrompts) || rawPrompts.length !== 7) return null;
+    const prompts = rawPrompts.map((p, i) => {
+      if (typeof p?.text !== 'string' || !Array.isArray(p?.answers)) throw new Error('Bad AI prompt');
+      const answers = p.answers.filter(a => typeof a?.answer === 'string' && TIERS[a?.tier]).map(a => ({
+        answer: a.answer.trim(),
+        tier: a.tier,
+        aliases: []
+      }));
+      if (!answers.length) throw new Error('Empty AI answers');
+      return { id: `ai${i + 1}`, text: p.text.trim(), answers };
+    });
+    const puzzle = { date: key, dayNumber, source: sourceLabel, prompts };
+    await env.DB.prepare('INSERT OR IGNORE INTO puzzles(date,day_number,source,content) VALUES(?,?,?,?)').bind(key, dayNumber, puzzle.source, JSON.stringify(puzzle)).run();
+    cache.set(key, puzzle);
+    return puzzle;
+  } catch (e) {
+    console.warn('AI puzzle generation skipped:', e.message);
+    return null;
+  }
+}
+async function evaluateWithAI(env, promptText, userGuess) {
+  if (!env.AI || !userGuess || userGuess.length < 2) return null;
+  const cacheKey = `${normalize(promptText)}|${normalize(userGuess)}`;
+  if (missCache.has(cacheKey)) return null;
+  try {
+    const res = await env.AI.run(MODEL, {
+      messages: [
+        { role: 'system', content: 'Trivia judge. If answer is factually valid for the prompt, reply ONLY one word for rarity: plankton, schooler, rare, deepcut, or krillion. If invalid/fake/nonsense, reply ONLY: miss.' },
+        { role: 'user', content: `Q: ${promptText}\nA: ${userGuess}` }
+      ],
+      max_tokens: 6,
+      temperature: 0.1
+    });
+    const tier = (res?.response || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+    if (['plankton', 'schooler', 'rare', 'deepcut', 'krillion'].includes(tier)) return tier;
+    if (missCache.size > 2000) missCache.clear();
+    missCache.add(cacheKey);
+    return null;
+  } catch (e) {
+    console.warn('AI answer check skipped:', e.message);
+    return null;
+  }
 }
 export function validateReference(today, reveal, date) {
   if (today?.date !== date || reveal?.date !== date || today.prompts?.length !== 7 || reveal.prompts?.length !== 7) throw new Error('Reference puzzle date or round count mismatch');
@@ -23,8 +85,8 @@ export function validateReference(today, reveal, date) {
 }
 export async function syncPuzzle(env, date = etDate()) {
   const [t, r] = await Promise.all([
-    fetch('https://krillion.io/api/today', { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'OpenKrillion/1.0 (+https://openkrillion.com/about)' } }),
-    fetch(`https://krillion.io/api/reveal?date=${date}`, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'OpenKrillion/1.0 (+https://openkrillion.com/about)' } }),
+    fetch('https://krillion.io', { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'OpenKrillion/1.0 (+https://openkrillion.com)' } }),
+    fetch(`https://krillion.io{date}`, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'OpenKrillion/1.0 (+https://openkrillion.com)' } }),
   ]);
   if (!t.ok || !r.ok) throw new Error('Reference service unavailable');
   const puzzle = validateReference(await t.json(), await r.json(), date);
@@ -37,16 +99,33 @@ async function puzzleFor(env, date) {
   if (cache.has(date)) return cache.get(date);
   const row = await env.DB.prepare('SELECT content FROM puzzles WHERE date=?').bind(date).first();
   if (row) { const p = JSON.parse(row.content); cache.set(date, p); return p; }
-  if (env.REFERENCE_SYNC === 'true' && date === etDate()) {
-    try { return await syncPuzzle(env, date); } catch (e) { console.warn('Puzzle synchronization failed:', e.message); }
+  const cleanDate = date.startsWith('p:') ? etDate() : date;
+  const dayNumber = Math.floor((Date.parse(cleanDate) - Date.parse('2026-07-16')) / 86400000) + 1;
+  if (!date.startsWith('p:')) {
+    if (env.REFERENCE_SYNC === 'true' && date === etDate()) {
+      try { return await syncPuzzle(env, date); } catch (e) { console.warn('Puzzle synchronization failed:', e.message); }
+    }
+    const aiDaily = await generateAIPuzzle(env, date, dayNumber, 'Daily Dive', date);
+    if (aiDaily) return aiDaily;
   }
-  return { ...DEMO, date, dayNumber: Math.floor((Date.parse(date) - Date.parse('2026-07-16')) / 86400000) + 1, sample: true };
+  return { ...DEMO, prompts: randomDemoPrompts(), date, dayNumber, sample: true };
+}
+async function createPracticePuzzle(env, runId, todayDate) {
+  const key = `p:${runId}`;
+  const dayNumber = Math.floor((Date.parse(todayDate) - Date.parse('2026-07-16')) / 86400000) + 1;
+  const aiPractice = await generateAIPuzzle(env, key, dayNumber, 'Practice Dive', `${todayDate}-${runId.slice(0, 8)}`);
+  if (aiPractice) return aiPractice;
+  const fallback = { ...DEMO, prompts: randomDemoPrompts(), date: key, dayNumber, sample: true };
+  await env.DB.prepare('INSERT OR IGNORE INTO puzzles(date,day_number,source,content) VALUES(?,?,?,?)').bind(key, dayNumber, fallback.source, JSON.stringify(fallback)).run();
+  cache.set(key, fallback);
+  return fallback;
 }
 async function saveSample(env, puzzle) {
   if (puzzle.sample) await env.DB.prepare('INSERT OR IGNORE INTO puzzles(date,day_number,source,content) VALUES(?,?,?,?)').bind(puzzle.date, puzzle.dayNumber, puzzle.source, JSON.stringify(puzzle)).run();
 }
 function promptDTO(puzzle) {
-  return { date: puzzle.date, dayNumber: puzzle.dayNumber, sample: !!puzzle.sample, source: puzzle.source, resetsAt: resetAt(puzzle.date), prompts: puzzle.prompts.map(({ id, text }) => ({ id, text })) };
+  const cleanDate = puzzle.date.startsWith('p:') ? etDate() : puzzle.date;
+  return { date: cleanDate, dayNumber: puzzle.dayNumber, sample: !!puzzle.sample, source: puzzle.source, resetsAt: resetAt(cleanDate), prompts: puzzle.prompts.map(({ id, text }) => ({ id, text })) };
 }
 async function state(env, run) {
   const results = (await env.DB.prepare('SELECT round,raw_answer AS rawAnswer,answer,tier,score FROM answers WHERE run_id=? ORDER BY round').bind(run.id).all()).results;
@@ -68,7 +147,7 @@ async function limit(env, request, player) {
 async function api(request, env, url) {
   const date = etDate(), path = url.pathname, player = playerId(request);
   if (request.method === 'GET' && path === '/api/today') return json(promptDTO(await puzzleFor(env, date)));
-  if (request.method === 'GET' && path === '/api/health') return json({ ok: true, name: SITE.name, database: !!(await env.DB.prepare('SELECT 1 AS ok').first()), storage: !!env.BUCKET });
+  if (request.method === 'GET' && path === '/api/health') return json({ ok: true, name: SITE.name, database: !!(await env.DB.prepare('SELECT 1 AS ok').first()), storage: !!env.BUCKET, ai: !!env.AI });
   if (request.method === 'GET' && path === '/api/state') {
     const run = await ownRun(env, url.searchParams.get('run'), player);
     return run ? json(await state(env, run)) : fail('Dive not found on this browser.', 404);
@@ -77,7 +156,7 @@ async function api(request, env, url) {
     const run = await ownRun(env, url.searchParams.get('run'), player);
     if (!run?.completed) return fail('Finish your dive before opening the answer sheet.', 403);
     const puzzle = await puzzleFor(env, run.date);
-    const population = (await env.DB.prepare("SELECT r.id,SUM(a.score) AS score FROM runs r JOIN answers a ON a.run_id=r.id WHERE r.date=? AND r.mode='daily' AND r.completed=1 GROUP BY r.id").bind(run.date).all()).results;
+    const population = run.mode === 'daily' ? (await env.DB.prepare("SELECT r.id,SUM(a.score) AS score FROM runs r JOIN answers a ON a.run_id=r.id WHERE r.date=? AND r.mode='daily' AND r.completed=1 GROUP BY r.id").bind(run.date).all()).results : [];
     const own = await state(env, run);
     const others = population.filter(p => p.id !== run.id);
     const dist = Array.from({ length: 71 }, () => 0);
@@ -92,12 +171,18 @@ async function api(request, env, url) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return fail('Invalid request.');
   if (path === '/api/start') {
     const id = player || crypto.randomUUID(), mode = data.practice === true ? 'practice' : 'daily';
-    const puzzle = await puzzleFor(env, date); await saveSample(env, puzzle);
     let run = mode === 'daily' ? await env.DB.prepare("SELECT * FROM runs WHERE player=? AND date=? AND mode='daily'").bind(id, date).first() : null;
     if (!run) {
       const rid = crypto.randomUUID();
-      await env.DB.prepare('INSERT OR IGNORE INTO runs(id,player,date,mode,round_start,created_at) VALUES(?,?,?,?,?,?)').bind(rid, id, date, mode, Date.now() + PREVIEW_MS, Date.now()).run();
-      run = mode === 'daily' ? await env.DB.prepare("SELECT * FROM runs WHERE player=? AND date=? AND mode='daily'").bind(id,date).first() : await ownRun(env,rid,id);
+      if (mode === 'practice') {
+        await createPracticePuzzle(env, rid, date);
+        await env.DB.prepare('INSERT OR IGNORE INTO runs(id,player,date,mode,round_start,created_at) VALUES(?,?,?,?,?,?)').bind(rid, id, `p:${rid}`, mode, Date.now() + PREVIEW_MS, Date.now()).run();
+        run = await ownRun(env, rid, id);
+      } else {
+        const puzzle = await puzzleFor(env, date); await saveSample(env, puzzle);
+        await env.DB.prepare('INSERT OR IGNORE INTO runs(id,player,date,mode,round_start,created_at) VALUES(?,?,?,?,?,?)').bind(rid, id, date, mode, Date.now() + PREVIEW_MS, Date.now()).run();
+        run = await env.DB.prepare("SELECT * FROM runs WHERE player=? AND date=? AND mode='daily'").bind(id, date).first();
+      }
     }
     return json(await state(env, run), 200, { 'Set-Cookie': `ok_player=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${url.protocol === 'https:' ? '; Secure' : ''}` });
   }
@@ -127,10 +212,17 @@ async function api(request, env, url) {
     const puzzle = await puzzleFor(env,run.date), prompt = puzzle.prompts[run.next_round];
     const raw = typeof data.answer === 'string' ? data.answer.trim().slice(0,256) : '';
     const late = Date.now() > run.round_start + ROUND_MS;
-    // A small network grace period applies only to the client's timed submission.
-    // A late manual request cannot revive an expired answer window.
     const timely = !late || (data.timeout === true && Date.now() <= run.round_start + ROUND_MS + 1500);
-    const match = raw && timely ? matchAnswer(raw,prompt.answers) : null;
+    let match = raw && timely ? matchAnswer(raw,prompt.answers) : null;
+    if (!match && raw && timely) {
+      const aiTier = await evaluateWithAI(env, prompt.text, raw);
+      if (aiTier) {
+        match = { answer: raw, tier: aiTier };
+        prompt.answers.push({ answer: raw, tier: aiTier, aliases: [] });
+        cache.set(run.date, puzzle);
+        await env.DB.prepare('UPDATE puzzles SET content=? WHERE date=?').bind(JSON.stringify(puzzle), run.date).run();
+      }
+    }
     if (!match && raw && !late && !data.timeout) return json({ rejected: true, message: `“${raw}”: no echo. try again` });
     if (match?.correction && data.confirm !== true && !late && !data.timeout && data.previewCorrection !== false) return json({ correction: match.answer, original: raw });
     const result = { round: run.next_round, rawAnswer: raw || null, answer: match?.answer || null, tier: match?.tier || null, score: match ? TIERS[match.tier].score : 0, quip: match?.quip || null, promptText: prompt.text };
@@ -162,17 +254,16 @@ export default {
   async fetch(request,env,ctx) {
     const url = new URL(request.url);
     try {
-      if (url.hostname === 'www.openkrillion.com') { url.hostname='openkrillion.com'; return Response.redirect(url.href,301); }
+      if (url.hostname === '://openkrillion.com') { url.hostname='openkrillion.com'; return Response.redirect(url.href,301); }
       if (url.pathname.startsWith('/api/')) return headers(await api(request,env,url));
       if (!['GET','HEAD'].includes(request.method)) return headers(fail('Method not allowed.',405));
       const docs = documents();
       if (docs[url.pathname]) return headers(new Response(request.method==='HEAD'?null:docs[url.pathname],{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-cache'}}));
       if (url.pathname === '/') return headers(new Response(request.method==='HEAD'?null:homePage(url.searchParams.get('lang') === 'zh' ? 'zh':'en',env),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'}}));
       if (['/privacy','/about'].includes(url.pathname)) return headers(new Response(request.method==='HEAD'?null:infoPage(url.pathname),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300'}}));
-      if (url.pathname === '/robots.txt') return headers(new Response('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: https://openkrillion.com/sitemap.xml\n',{headers:{'Content-Type':'text/plain; charset=utf-8'}}));
-      if (url.pathname === '/sitemap.xml') return headers(new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/about','/privacy'].map(p=>`<url><loc>${SITE.origin}${p}</loc></url>`).join('')+'</urlset>',{headers:{'Content-Type':'application/xml; charset=utf-8'}}));
+      if (url.pathname === '/robots.txt') return headers(new Response('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: https://openkrillion.com\n',{headers:{'Content-Type':'text/plain; charset=utf-8'}}));
+      if (url.pathname === '/sitemap.xml') return headers(new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://sitemaps.org">'+['/','/about','/privacy'].map(p=>`<url><loc>${SITE.origin}${p}</loc></url>`).join('')+'</urlset>',{headers:{'Content-Type':'application/xml; charset=utf-8'}}));
       if (url.pathname === '/BingSiteAuth.xml' && env.BING_VERIFY) return headers(new Response(`<?xml version="1.0"?><users><user>${env.BING_VERIFY.replace(/[^a-zA-Z0-9]/g,'')}</user></users>`,{headers:{'Content-Type':'application/xml'}}));
-      // R2 is private: expose only deliberately public, versioned assets.
       if (url.pathname.startsWith('/media/')) {
         const key=url.pathname.slice(7);
         if (!/^assets\/[a-zA-Z0-9/_.-]+$/.test(key)||key.includes('..')) return fail('Not found.',404);

@@ -11,8 +11,6 @@ export const DEMO = {
     { id: 'p5', text: 'Name a type of station', answers: [a('Train station', 'plankton', ['railway station']), a('Police station', 'schooler'), a('Weather station', 'rare'), a('Tracking station', 'deepcut'), a('Ghost station', 'krillion')] },
     { id: 'p6', text: 'Name a country whose English name ends in the letter E', answers: [a('France', 'plankton'), a('Greece', 'plankton'), a('Chile', 'schooler'), a('Singapore', 'rare'), a('Belize', 'deepcut'), a('São Tomé and Príncipe', 'krillion', ['sao tome and principe'])] },
     { id: 'p7', text: 'Name a superhero team', answers: [a('Avengers', 'plankton', ['the avengers']), a('Justice League', 'schooler'), a('Teen Titans', 'rare'), a('Alpha Flight', 'deepcut'), a('Great Lakes Avengers', 'krillion')] },
-  ],
-};
     { id: 'p22', text: 'Name a capital city in Europe', answers: [
       a('London', 'plankton'), a('Paris', 'plankton'), a('Rome', 'plankton'), a('Berlin', 'plankton'), a('Madrid', 'plankton'),
       a('Athens', 'schooler'), a('Dublin', 'schooler'), a('Amsterdam', 'schooler'),
@@ -207,3 +205,5 @@ export const DEMO = {
       a('Quadrangle', 'deepcut'), a('Tetragon', 'deepcut'),
       a('Cyclic quadrilateral', 'krillion'), a('Deltoid', 'krillion'), a('Lozenge', 'krillion')
     ] },
+  ],
+};
